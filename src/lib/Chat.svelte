@@ -1,11 +1,29 @@
 <script>
   import Groq from 'groq-sdk';
   import { retrieve, buildContext } from './rag.js';
+  import { marked } from 'marked';
+  import { browser } from '$app/environment';
 
   const groq = new Groq({
     apiKey: import.meta.env.VITE_GROQ_API_KEY,
     dangerouslyAllowBrowser: true
   });
+
+  // SSR-safe DOMPurify
+  let DOMPurify;
+  if (browser) {
+    import('dompurify').then((module) => {
+      DOMPurify = module.default(window);
+    });
+  }
+
+  function renderMarkdown(text) {
+    const raw = marked.parse(text);
+    if (browser && DOMPurify) {
+      return DOMPurify.sanitize(raw);
+    }
+    return raw;
+  }
 
   const SYSTEM_PROMPT = `You are an expert Tunisia tourism advisor with deep knowledge of Tunisia's destinations, food, culture, transport and practical travel info.
 Use the provided knowledge base context in each message to give accurate, specific advice.
@@ -42,12 +60,9 @@ Respond in the same language the user writes in (English or French).`;
     loading = true;
     scrollToBottom();
 
-    // RAG: retrieve relevant context
     const relevant = retrieve(userText);
     const context = buildContext(relevant);
 
-    // Build conversation history for Groq (OpenAI-compatible format)
-    // Skip the initial greeting message
     const history = messages.slice(1, -1).map(m => ({
       role: m.role === 'assistant' ? 'assistant' : 'user',
       content: m.text
@@ -58,14 +73,11 @@ Respond in the same language the user writes in (English or French).`;
         model: 'llama-3.3-70b-versatile',
         max_tokens: 1000,
         messages: [
-          // System prompt at the top
           {
             role: 'system',
             content: SYSTEM_PROMPT + `\n\n=== KNOWLEDGE BASE ===\n${context}\n=== END ===`
           },
-          // Previous conversation history
           ...history,
-          // Current user message
           { role: 'user', content: userText }
         ]
       });
@@ -99,21 +111,18 @@ Respond in the same language the user writes in (English or French).`;
 </script>
 
 <div class="wrapper">
-  <!-- Header -->
   <header>
     <div class="flag">🇹🇳</div>
     <h1>Tunisia Travel Guide</h1>
     <p class="subtitle">AI-powered · RAG knowledge base</p>
   </header>
 
-  <!-- Suggestions -->
   <div class="suggestions">
     {#each suggestions as s}
       <button class="chip" on:click={() => send(s)}>{s}</button>
     {/each}
   </div>
 
-  <!-- Chat window -->
   <div class="chat" bind:this={chatContainer}>
     {#each messages as msg}
       <div class="message {msg.role}">
@@ -121,7 +130,7 @@ Respond in the same language the user writes in (English or French).`;
           <div class="avatar">🌴</div>
         {/if}
         <div class="bubble">
-          {msg.text}
+          {@html renderMarkdown(msg.text)}
         </div>
       </div>
     {/each}
@@ -136,7 +145,6 @@ Respond in the same language the user writes in (English or French).`;
     {/if}
   </div>
 
-  <!-- Input -->
   <div class="input-row">
     <input
       bind:value={input}
@@ -202,15 +210,9 @@ Respond in the same language the user writes in (English or French).`;
     flex-direction: column;
     gap: 16px;
     margin-bottom: 14px;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(200,133,58,0.3) transparent;
   }
 
-  .message {
-    display: flex;
-    gap: 10px;
-    align-items: flex-start;
-  }
+  .message { display: flex; gap: 10px; align-items: flex-start; }
   .message.user { justify-content: flex-end; }
 
   .avatar {
@@ -229,13 +231,26 @@ Respond in the same language the user writes in (English or French).`;
     border: 1px solid rgba(255,255,255,0.08);
     font-size: 0.92rem;
     line-height: 1.6;
-    white-space: pre-wrap;
   }
+
   .message.user .bubble {
     background: rgba(200,133,58,0.18);
     border-color: rgba(200,133,58,0.35);
     border-radius: 18px 4px 18px 18px;
   }
+
+  /* Markdown styling (global to avoid Svelte warning) */
+  :global(.bubble h1),
+  :global(.bubble h2),
+  :global(.bubble h3) { margin: 10px 0 6px; }
+
+  :global(.bubble ul) { padding-left: 18px; margin: 6px 0; }
+
+  :global(.bubble li) { margin: 4px 0; }
+
+  :global(.bubble strong) { color: #e8a86a; }
+
+  :global(.bubble a) { color: #c8853a; text-decoration: underline; }
 
   .typing { display: flex; gap: 5px; align-items: center; padding: 14px 16px; }
   .typing span {
@@ -251,11 +266,7 @@ Respond in the same language the user writes in (English or French).`;
     40% { transform: translateY(-6px); }
   }
 
-  .input-row {
-    display: flex;
-    gap: 10px;
-    align-items: center;
-  }
+  .input-row { display: flex; gap: 10px; align-items: center; }
 
   input {
     flex: 1;
@@ -267,10 +278,7 @@ Respond in the same language the user writes in (English or French).`;
     font-size: 0.92rem;
     font-family: inherit;
     outline: none;
-    transition: border-color 0.2s;
   }
-  input:focus { border-color: rgba(200,133,58,0.5); }
-  input:disabled { opacity: 0.5; }
 
   .send {
     width: 42px; height: 42px;
@@ -280,7 +288,5 @@ Respond in the same language the user writes in (English or French).`;
     color: white;
     font-size: 1.2rem;
     cursor: pointer;
-    transition: opacity 0.2s;
   }
-  .send:disabled { opacity: 0.3; cursor: default; }
 </style>
